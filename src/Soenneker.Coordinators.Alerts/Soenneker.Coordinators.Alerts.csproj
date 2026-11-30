@@ -46,9 +46,9 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.Coordinators.Base" Version="11.0.1168" />
+        <PackageReference Include="Soenneker.Coordinators.Base" Version="11.0.1169" />
         <PackageReference Include="Soenneker.MsTeams.Util" Version="11.0.1394" />
-        <PackageReference Include="Soenneker.Requests.Azure.Alerts" Version="11.0.66" />
+        <PackageReference Include="Soenneker.Requests.Azure.Alerts" Version="11.0.67" />
     </ItemGroup>
     <ItemGroup>
     </ItemGroup>
