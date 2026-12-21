@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -40,10 +41,30 @@ public sealed class AlertsCoordinator : BaseCoordinator, IAlertsCoordinator
         _environment = Config.GetStringStrict("Environment");
     }
 
+    private bool MatchesApiKey(string apiKey)
+    {
+        int length = Encoding.UTF8.GetByteCount(apiKey);
+        byte[]? rented = null;
+        Span<byte> bytes = length <= 256 ? stackalloc byte[length] : (rented = ArrayPool<byte>.Shared.Rent(length)).AsSpan(0, length);
+        Span<byte> digest = stackalloc byte[32];
+        try
+        {
+            Encoding.UTF8.GetBytes(apiKey, bytes);
+            return _sha256.TryHash(bytes, digest, out int written) && written == digest.Length &&
+                   CryptographicOperations.FixedTimeEquals(_azureApiKeyHash, digest);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(digest);
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
     public async ValueTask<bool?> CreateAzure(string apiKey, CasRequest request, CancellationToken cancellationToken)
     {
-        byte[] presentedKeyHash = _sha256.Hash(Encoding.UTF8.GetBytes(apiKey));
-        if (!CryptographicOperations.FixedTimeEquals(_azureApiKeyHash, presentedKeyHash))
+        if (!MatchesApiKey(apiKey))
             throw new UnauthorizedAccessException("Azure alert API key is invalid.");
 
         CasData? data = request.Data;
@@ -60,10 +81,10 @@ public sealed class AlertsCoordinator : BaseCoordinator, IAlertsCoordinator
             Type = AdaptiveCardType.AdaptiveCard,
             Version = "1.2",
             Schema = "https://adaptivecards.io/schemas/adaptive-card.json",
-            Body = new List<ImplementationsOfElement>(),
-            Actions = new List<ImplementationsOfAction>()
+            Body = new List<ImplementationsOfElement>(1),
+            Actions = new List<ImplementationsOfAction>(1)
         };
-        var container = new Container { Type = ContainerType.Container, Items = [] };
+        var container = new Container { Type = ContainerType.Container, Items = new List<ImplementationsOfElement>(5) };
 
         string? monitorCondition = essentials.MonitorCondition;
 
@@ -107,7 +128,7 @@ public sealed class AlertsCoordinator : BaseCoordinator, IAlertsCoordinator
 
             if (!firstCondition.MetricName.IsNullOrEmpty())
             {
-                factSet ??= new FactSet { Type = FactSetType.FactSet, Facts = [] };
+                factSet ??= new FactSet { Type = FactSetType.FactSet, Facts = new List<Fact>(3) };
                 factSet.Facts.Add(new Fact { Title = "Name:", Value = firstCondition.MetricName });
             }
 
@@ -115,7 +136,7 @@ public sealed class AlertsCoordinator : BaseCoordinator, IAlertsCoordinator
             string? metricValue = firstCondition.MetricValue.ToString();
             if (!metricValue.IsNullOrEmpty())
             {
-                factSet ??= new FactSet { Type = FactSetType.FactSet, Facts = [] };
+                factSet ??= new FactSet { Type = FactSetType.FactSet, Facts = new List<Fact>(3) };
                 factSet.Facts.Add(new Fact { Title = "Value:", Value = metricValue });
             }
         }
@@ -123,7 +144,7 @@ public sealed class AlertsCoordinator : BaseCoordinator, IAlertsCoordinator
         string? severity = essentials.Severity;
         if (!severity.IsNullOrEmpty())
         {
-            factSet ??= new FactSet { Type = FactSetType.FactSet, Facts = [] };
+            factSet ??= new FactSet { Type = FactSetType.FactSet, Facts = new List<Fact>(3) };
             factSet.Facts.Add(new Fact { Title = "Severity:", Value = severity });
         }
 
@@ -148,7 +169,7 @@ public sealed class AlertsCoordinator : BaseCoordinator, IAlertsCoordinator
                 container.Items.Add(ImplementationsOfElement.FromVariant16(new TextBlock
                 {
                     Type = TextBlockType.TextBlock,
-                    Text = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(parsed.Value, "America/New_York").ToString("MM/dd/yyyy h:mm:ss tt", CultureInfo.InvariantCulture) + " ET",
+                    Text = TimeZoneInfo.ConvertTimeBySystemTimeZoneId(parsed.Value, "America/New_York").ToString("MM/dd/yyyy h:mm:ss tt 'ET'", CultureInfo.InvariantCulture),
                     Size = FontSize.FromVariant1(FontSizeVariant1.Small),
                     IsSubtle = true,
                     Spacing = Spacing.FromVariant1(SpacingVariant1.Small)
